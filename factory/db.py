@@ -93,7 +93,8 @@ def init(con: sqlite3.Connection) -> None:
                          ("project_item", "TEXT"),
                          ("issue_state", "TEXT"),
                          ("seq", "INTEGER DEFAULT 0"),
-                         ("feedback_after", "INTEGER NOT NULL DEFAULT 0")):
+                         ("feedback_after", "INTEGER NOT NULL DEFAULT 0"),
+                         ("review_verdict", "TEXT")):
         if col not in have:
             con.execute(f"ALTER TABLE tickets ADD COLUMN {col} {coltype}")
 
@@ -187,6 +188,14 @@ def set_tier(con, ticket_id, tier):
     """Pin the model tier, or pass None to hand the decision back to the router."""
     con.execute("UPDATE tickets SET tier=?, updated_at=? WHERE id=?",
                 (tier, time.time(), ticket_id))
+
+
+def set_review_verdict(con, ticket_id, verdict):
+    """Persist the AI reviewer's verdict so the retro can score it against
+    the ticket's eventual outcome. The latest attempt's verdict wins."""
+    con.execute("update tickets set review_verdict = ? where id = ?",
+                (verdict, ticket_id))
+    con.commit()
 
 
 def set_pr(con, ticket_id, url):

@@ -103,6 +103,26 @@ def trust_metrics(con, days):
             "unreviewed": unreviewed, "unknown": unknown}
 
 
+def reviewer_scores(con):
+    """Score the persisted AI-reviewer verdict against the ticket's final
+    outcome, lifetime (verdicts carry no timestamp). concerns + later
+    escalated/rejected = the reviewer was right; concerns + merged = noise
+    unless proven otherwise; approve + later trouble = a miss."""
+    rows = con.execute(
+        "select review_verdict as verdict, status from tickets"
+        " where review_verdict in ('approve', 'concerns')"
+        " and status in ('merged', 'escalated', 'rejected')").fetchall()
+    counts = {"concerns_hit": 0, "concerns_merged": 0,
+              "approve_hit": 0, "approve_merged": 0}
+    for r in rows:
+        bad = r["status"] in ("escalated", "rejected")
+        if r["verdict"] == "concerns":
+            counts["concerns_hit" if bad else "concerns_merged"] += 1
+        else:
+            counts["approve_hit" if bad else "approve_merged"] += 1
+    return counts
+
+
 def _pct(part, whole):
     return round(100.0 * part / whole) if whole else 0
 
@@ -150,6 +170,20 @@ def render_markdown(name, con, days):
         lines.append(trust_line)
     else:
         lines.append("- trust: nothing merged in the window")
+    scores = reviewer_scores(con)
+    scored = sum(scores.values())
+    if scored:
+        lines.append(
+            "- reviewer (lifetime, verdict vs outcome): concerns %d"
+            " (%d later escalated/rejected = hits, %d merged = noise),"
+            " approve %d (%d later escalated/rejected = misses)" % (
+                scores["concerns_hit"] + scores["concerns_merged"],
+                scores["concerns_hit"], scores["concerns_merged"],
+                scores["approve_hit"] + scores["approve_merged"],
+                scores["approve_hit"]))
+    else:
+        lines.append("- reviewer: no persisted verdicts yet (verdicts are"
+                     " stored per PR from this release on)")
     failures = failure_classes(con, days)
     if failures:
         lines.append("- failure classes:")

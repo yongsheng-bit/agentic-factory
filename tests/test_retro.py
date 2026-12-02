@@ -9,7 +9,8 @@ from scripts import retro
 SCHEMA = """
 create table tickets (id integer primary key, title text, status text,
                       pr_url text, attempts integer not null default 0,
-                      review_state text, merged_at real);
+                      review_state text, merged_at real,
+                      review_verdict text);
 create table runs (id integer primary key, ticket_id integer, status text,
                    cost_usd real, detail text, tier text,
                    started_at real not null default
@@ -147,6 +148,35 @@ class TestRender(unittest.TestCase):
         self.assertIn("nothing merged in the window", text)
         self.assertIn("no failed runs in the window", text)
         self.assertIn("nothing waiting on a human", text)
+
+
+class TestReviewerScores(unittest.TestCase):
+    def setUp(self):
+        self.con = make_db()
+        self.con.executemany(
+            "insert into tickets (id, title, status, review_verdict)"
+            " values (?,?,?,?)",
+            [(9, "concerns then escalated", "escalated", "concerns"),
+             (10, "concerns then merged", "merged", "concerns"),
+             (11, "approve then rejected", "rejected", "approve"),
+             (12, "approve then merged", "merged", "approve"),
+             (13, "no verdict", "merged", None)])
+        self.con.commit()
+
+    def test_scores_verdict_against_outcome(self):
+        self.assertEqual(retro.reviewer_scores(self.con),
+                         {"concerns_hit": 1, "concerns_merged": 1,
+                          "approve_hit": 1, "approve_merged": 1})
+
+    def test_render_includes_reviewer_line(self):
+        text = retro.render_markdown("board.db", self.con, 7)
+        self.assertIn("reviewer (lifetime, verdict vs outcome)", text)
+        self.assertIn("1 later escalated/rejected = hits", text)
+        self.assertIn("1 merged = noise", text)
+
+    def test_render_without_verdicts_says_so(self):
+        text = retro.render_markdown("board.db", make_db(), 7)
+        self.assertIn("no persisted verdicts yet", text)
 
 
 if __name__ == "__main__":
