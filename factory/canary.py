@@ -24,7 +24,84 @@ import argparse
 import csv
 import glob
 import os
+import re
+import shutil
 import sys
+
+
+RECEIPT_DATE_RE = re.compile(r"Receipt_(\d{4})(\d{2})(\d{2})")
+
+
+def add_case(argv=None):
+    """Append one rescue case to an incident canary set: copy the PDF that
+    exposed the bug and append that date's ground-truth rows, so the bug
+    class can never silently ship again. Prints counts only — never liter
+    values or receipt text."""
+    ap = argparse.ArgumentParser(
+        description="append one rescue case to an incident canary set")
+    ap.add_argument("--pdf", required=True, help="receipt that exposed it")
+    ap.add_argument("--truth", required=True,
+                    help="ground-truth CSV to read the date's rows from")
+    ap.add_argument("--out", required=True, help="incident set folder")
+    ap.add_argument("--date", help="YYYY-MM-DD override when the filename"
+                                   " carries no date")
+    args = ap.parse_args(argv)
+
+    name = os.path.basename(args.pdf)
+    if args.date:
+        date = args.date
+    else:
+        m = RECEIPT_DATE_RE.search(name)
+        if not m:
+            print("cannot derive a date from %s - pass --date" % name)
+            return 2
+        date = "%s-%s-%s" % m.groups()
+    if not os.path.isfile(args.pdf):
+        print("no such pdf: %s" % args.pdf)
+        return 2
+
+    os.makedirs(args.out, exist_ok=True)
+    dest = os.path.join(args.out, name)
+    copied = not os.path.exists(dest)
+    if copied:
+        shutil.copyfile(args.pdf, dest)
+
+    with open(args.truth, newline="", encoding="utf-8-sig") as fh:
+        reader = csv.DictReader(fh)
+        header = reader.fieldnames or []
+        rows = [r for r in reader
+                if (r.get("date") or "").strip() == date]
+
+    truth_out = os.path.join(args.out, "truth.csv")
+    have = set()
+    if os.path.exists(truth_out):
+        with open(truth_out, newline="", encoding="utf-8-sig") as fh:
+            have = {(r["date"].strip(), r["dispenser"].strip(),
+                     r["grade"].strip()) for r in csv.DictReader(fh)}
+        mode, need_header = "a", False
+    else:
+        mode, need_header = "w", True
+    added = [r for r in rows
+             if (r["date"].strip(), r["dispenser"].strip(),
+                 r["grade"].strip()) not in have]
+    with open(truth_out, mode, newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(
+            fh, fieldnames=header or ["date", "dispenser", "grade",
+                                      "liters"])
+        if need_header:
+            writer.writeheader()
+        writer.writerows(added)
+
+    print("canary add: %s (%s) — pdf %s, truth rows +%d, %d already"
+          " present" % (name, date,
+                        "copied" if copied else "already there",
+                        len(added), len(rows) - len(added)))
+    if not rows:
+        print("WARNING: 0 truth rows for %s in %s — the incident set will"
+              " flag this date as EXTRA-only" % (date, args.truth))
+    print("run the incident set: canary.py --repo <checkout> --data %s"
+          " --truth %s" % (args.out, truth_out))
+    return 0
 
 
 def load_truth(path):
@@ -48,6 +125,10 @@ def parse_pdf(fitz, parse_receipt, path):
 
 
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == "add":
+        return add_case(argv[1:])
+
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--repo", required=True, help="petro-tools checkout")
     ap.add_argument("--data", required=True, help="folder of Receipt_*.pdf")

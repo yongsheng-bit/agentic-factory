@@ -381,8 +381,10 @@ def _process_once(cfg, con, dry=False):
         if verdict:
             score_txt = " %d/5" % score if score else ""
             body += f"\nAI review: **{verdict}**{score_txt} — {notes}\n"
+            dbmod.set_review_verdict(con, ticket["id"], verdict)
         else:
             body += f"\nAI review: unavailable ({notes})\n"
+            dbmod.set_review_verdict(con, ticket["id"], "unavailable")
         if judge_rounds:
             body += ("\nJudge loop: %d fix round(s) ran; the mutation gate "
                      "judged the pre-fix diff.\n" % judge_rounds)
